@@ -1,0 +1,43 @@
+diff --git a/sh/common.sh b/sh/common.sh
+--- a/sh/common.sh
++++ b/sh/common.sh
+@@ -403,11 +403,20 @@
+ }
+ 
+ # IPv4 subnet of a tether interface, from Android's local_network table
+-tether_net() {
+-  _ln=$(rt_id local_network); [ -n "$_ln" ] || _ln=local_network
+-  ip -4 route show table "$_ln" dev "$1" 2>/dev/null | awk '$1 ~ /\// { print $1; exit }'
+-  unset _ln
+-}
++tether_net_route() (
++  for table_name in local_network "$1" "${1}_local"; do
++    table_id=$(rt_id "$table_name")
++    [ -n "$table_id" ] || table_id=$table_name
++    net=$(ip -4 route show table "$table_id" dev "$1" 2>/dev/null | awk '
++      $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/ && /scope link/ {
++        split($1,a,"."); if (a[1] > 0 && a[1] < 224 && a[1] != 127) {print $1; exit}
++      }')
++    if [ -n "$net" ]; then printf '%s %s\n' "$table_id" "$net"; exit 0; fi
++  done
++  exit 1
++)
++tether_net() { tether_net_route "$1" | awk '{print $2}'; }
++tether_net_table() { tether_net_route "$1" | awk '{print $1}'; }
+ 
+ # Interface flags say "up"
+ _if_up() {
+diff --git a/sh/rules.sh b/sh/rules.sh
+--- a/sh/rules.sh
++++ b/sh/rules.sh
+@@ -295,7 +295,9 @@
+     _t=${_e%%=*}; _n=${_e#*=}
+     case "$(_t_mode "$_n")" in
+       route)
+-        ip rule add pref "$PREF_LOCAL" iif "$_t" to "$_n" lookup "$_lnt"
++        _vhs_local_table=$(tether_net_table "$_t")
++        ip rule add pref "$PREF_LOCAL" iif "$_t" to "$_n" lookup "${_vhs_local_table:-$_lnt}"
++        unset _vhs_local_table
+         ip rule add pref "$PREF_VPN" iif "$_t" lookup "$VPN_TID"
+         [ "$P_KS" = 1 ] && ip rule add pref "$PREF_KILL" iif "$_t" unreachable ;;
+       block)
